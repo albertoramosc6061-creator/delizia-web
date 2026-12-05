@@ -45,7 +45,7 @@ let planResultado = null;  // último cálculo válido
 //  HELPERS
 // ─────────────────────────────────────────────────────────
 const fmtNum = n => Math.round(n).toLocaleString('es-BO');
-const fmtBs  = n => 'Bs ' + n.toLocaleString('es-BO', { minimumFractionDigits:2, maximumFractionDigits:2 });
+const fmtBs  = n => new Intl.NumberFormat('es-BO', { style:'currency', currency:'BOB' }).format(n);
 
 function nombreMes(valor) {
   if (!valor) return '—';
@@ -99,7 +99,7 @@ function cargarEjemploPlan() {
     const el = document.getElementById(id); if (el) el.value = v;
   });
   limpiarAvisos();
-  planAviso('info', 'Se cargaron datos de ejemplo (referenciales) para mostrar el funcionamiento del modelo.');
+  planAviso('info', 'Se cargaron datos de ejemplo (referenciales) para mostrar cómo funciona el modelo.');
 }
 
 function limpiarPlan() {
@@ -152,6 +152,9 @@ function gananciaLote(q, d, precio, costo, rescate) {
 
 function calcularPlan() {
   limpiarAvisos();
+  // Un resultado anterior no debe quedar visible ni poder emitirse si los datos nuevos fallan
+  planResultado = null;
+  document.getElementById('planResultado').style.display = 'none';
   const { datos: d, faltantes } = leerDatosPlan();
 
   // ¿Datos completos?
@@ -161,7 +164,6 @@ function calcularPlan() {
     if (planIntentos >= 2 && localStorage.getItem('dz_plan_ultimo')) {
       planAviso('warn', `Ya se pidió el dato dos veces. <button class="btn-secondary plan-inline-btn" onclick="usarDatosMesAnterior()">Usar datos del mes anterior</button>`);
     }
-    document.getElementById('planResultado').style.display = 'none';
     return;
   }
   planIntentos = 0;
@@ -294,20 +296,20 @@ function arbolDecisionSVG(r) {
   r.validos.forEach((l, i) => {
     const yC = 10 + banda * (i + 0.5);
     const best = l === r.mejor;
-    const col = best ? 'var(--blue-700)' : '#9FB3C8', w = best ? 3 : 1.6;
+    const col = best ? 'var(--primario)' : 'var(--borde-fuerte)', w = best ? 3 : 1.6;
     s += `<path d="M${xD + 26} ${yD} L${xD + 70} ${yC} L${xC - 16} ${yC}" fill="none" stroke="${col}" stroke-width="${w}"/>`;
-    s += `<text x="${xD + 82}" y="${yC - 8}" font-size="12.5" font-weight="700" fill="${best ? 'var(--blue-700)' : '#4A6080'}">Lote ${l.nombre.toLowerCase()} · ${fmtNum(l.q)} u</text>`;
-    s += `<circle cx="${xC}" cy="${yC}" r="15" fill="${best ? 'var(--cyan-100)' : '#fff'}" stroke="${col}" stroke-width="2"/>`;
-    s += `<text x="${xC - 22}" y="${yC + 26}" text-anchor="end" font-size="11.5" font-weight="700" fill="${best ? 'var(--red-500)' : '#4A6080'}">VME ${fmtBs(l.vme)}</text>`;
+    s += `<text x="${xD + 82}" y="${yC - 8}" font-size="12.5" font-weight="700" fill="${best ? 'var(--primario-texto)' : 'var(--texto-2)'}">Lote ${l.nombre.toLowerCase()} · ${fmtNum(l.q)} u</text>`;
+    s += `<circle cx="${xC}" cy="${yC}" r="15" fill="${best ? 'var(--primario-suave)' : 'var(--fondo-tarjeta)'}" stroke="${col}" stroke-width="2"/>`;
+    s += `<text x="${xC - 22}" y="${yC + 26}" text-anchor="end" font-size="11.5" font-weight="700" fill="${best ? 'var(--primario-texto)' : 'var(--texto-2)'}">VME ${fmtBs(l.vme)}</text>`;
     r.escenarios.forEach((e, j) => {
       const yF = yC + (j - 1) * 34;
       s += `<path d="M${xC + 15} ${yC} L${xC + 50} ${yF} L${xF} ${yF}" fill="none" stroke="${col}" stroke-width="${best ? 2 : 1.2}"/>`;
-      s += `<text x="${xC + 58}" y="${yF - 5}" font-size="11" fill="#4A6080">Demanda ${e.nombre.toLowerCase()} (${(e.prob*100).toFixed(0)}%)</text>`;
+      s += `<text x="${xC + 58}" y="${yF - 5}" font-size="11" fill="var(--texto-3)">Demanda ${e.nombre.toLowerCase()} (${(e.prob*100).toFixed(0)}%)</text>`;
       s += `<polygon points="${xF},${yF - 6} ${xF + 10},${yF} ${xF},${yF + 6}" fill="${col}"/>`;
-      s += `<text x="${xF + 16}" y="${yF + 4}" font-size="12" font-weight="600" fill="${l.pagos[j] < 0 ? 'var(--red-500)' : '#0D2545'}">${fmtBs(l.pagos[j])}</text>`;
+      s += `<text x="${xF + 16}" y="${yF + 4}" font-size="12" font-weight="600" fill="${l.pagos[j] < 0 ? 'var(--rojo)' : 'var(--texto)'}">${fmtBs(l.pagos[j])}</text>`;
     });
   });
-  s += `<rect x="${xD}" y="${yD - 13}" width="26" height="26" rx="3" fill="var(--blue-700)"/>`;
+  s += `<rect x="${xD}" y="${yD - 13}" width="26" height="26" rx="3" fill="var(--primario)"/>`;
   s += `</svg>`;
   return s;
 }
@@ -317,7 +319,16 @@ function arbolDecisionSVG(r) {
 // ─────────────────────────────────────────────────────────
 function emitirOrdenProduccion() {
   const r = planResultado;
-  if (!r) { showToast('Primero calcule el VME', 'error'); return; }
+  if (!r) { showToast('Primero calcula el VME', 'error'); return; }
+  confirmarAccion({
+    titulo: 'Emitir orden de producción',
+    mensaje: `Se enviará a la planta de El Alto la orden de ${fmtNum(r.mejor.q)} unidades de ${r.producto} para ${nombreMes(r.mes)} (lote ${r.mejor.nombre.toLowerCase()}, VME ${fmtBs(r.mejor.vme)}).`,
+    boton: 'Emitir orden', peligro: false,
+    alConfirmar: () => guardarOrdenProduccion(r),
+  });
+}
+
+function guardarOrdenProduccion(r) {
   const planes = DB.get('planes');
   const id = DB.nextId('planes');
   planes.push({

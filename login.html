@@ -3,11 +3,17 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script src="tema.js"></script>
   <title>Delizia — Iniciar Sesión</title>
   <meta name="description" content="Sistema de gestión Delizia Bolivia - Ingresa con tu cuenta" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Nunito:ital,wght@0,300;0,400;0,600;0,700;0,800;0,900;1,900&family=Montserrat:wght@300;400;500;600;700;800&display=swap" rel="stylesheet" />
+  <!-- Firebase SDK -->
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore-compat.js"></script>
+  <script src="firebase-db.js"></script>
+  <script src="seguridad.js"></script>
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -462,6 +468,7 @@
       .right-panel { padding: 32px 28px; }
     }
   </style>
+  <link rel="stylesheet" href="tema.css" />
 </head>
 <body>
   <div class="login-wrapper">
@@ -492,16 +499,14 @@
         </div>
       </div>
 
-      <div class="left-bottom">
-        <a class="social-btn" href="#" title="Facebook">f</a>
-        <a class="social-btn" href="#" title="Instagram">📷</a>
-        <a class="social-btn" href="#" title="LinkedIn">in</a>
-        <a class="social-btn" href="#" title="Twitter">𝕏</a>
-      </div>
     </div>
 
     <!-- ── RIGHT PANEL ── -->
     <div class="right-panel">
+      <button class="tema-btn login-tema" type="button" onclick="cambiarTema(this)" aria-label="Cambiar entre modo claro y oscuro" title="Cambiar entre modo claro y oscuro">
+          <svg class="ico-luna" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/></svg>
+          <svg class="ico-sol" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>
+        </button>
       <div class="form-wrap">
         <div class="form-brand">
           <h2>Iniciar Sesión</h2>
@@ -524,7 +529,7 @@
             <label>Usuario</label>
             <div class="input-wrap">
               <input type="text" id="loginUser" placeholder="Ej: usuario@delizia.bo" autocomplete="username" required />
-              <span class="input-icon">✉</span>
+              <span class="input-icon" aria-hidden="true"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M3 7l9 6 9-6"/></svg></span>
             </div>
           </div>
 
@@ -532,7 +537,7 @@
             <label>Contraseña</label>
             <div class="input-wrap">
               <input type="password" id="loginPass" placeholder="••••••••" autocomplete="current-password" required />
-              <span class="input-icon clickable" id="togglePass" onclick="togglePassword()">👁</span>
+              <button type="button" class="input-icon clickable" id="togglePass" onclick="togglePassword()" aria-label="Mostrar u ocultar la contraseña" title="Mostrar u ocultar la contraseña"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7S1 12 1 12z"/><circle cx="12" cy="12" r="3"/></svg></button>
             </div>
           </div>
 
@@ -545,7 +550,7 @@
           </div>
 
           <button type="submit" class="btn-login" id="loginBtn">
-            <span class="btn-text">Ingresar al Sistema</span>
+            <span class="btn-text">Ingresar al sistema</span>
             <div class="btn-loader"></div>
           </button>
         </form>
@@ -604,9 +609,9 @@
                        existing.find(u => u.usuario === 'alan@delizia.bo');
       if (!hasSeed) {
         const base = [
-          { id:1, nombre:'Alexander Mendoza', usuario:'alexander@delizia.bo', password:'admin123', rol:'admin',    activo:true, foto:null },
-          { id:2, nombre:'Alan Flores',        usuario:'alan@delizia.bo',      password:'emp123',   rol:'empleado', activo:true, foto:null },
-          { id:3, nombre:'Patricia Soliz',     usuario:'paty@delizia.bo',      password:'paty123',  rol:'empleado', activo:true, foto:null },
+          { id:1, nombre:'Alexander Mendoza', usuario:'alexander@delizia.bo', password:hashPassword('alexander@delizia.bo', 'admin123'), rol:'admin',    activo:true, foto:null },
+          { id:2, nombre:'Alan Flores',        usuario:'alan@delizia.bo',      password:hashPassword('alan@delizia.bo', 'emp123'),        rol:'empleado', activo:true, foto:null },
+          { id:3, nombre:'Patricia Soliz',     usuario:'paty@delizia.bo',      password:hashPassword('paty@delizia.bo', 'paty123'),       rol:'empleado', activo:true, foto:null },
         ];
         // Mezclar con usuarios existentes (clientes auto-registrados) sin duplicar
         const merged = [...base];
@@ -617,6 +622,19 @@
       }
     }
     initDzDB();
+
+    // ── FIREBASE SYNC ─────────────────────────────────────
+    function _syncFromFs(key) {
+      if (window.dzSyncKey) return window.dzSyncKey(key);
+      return Promise.resolve();
+    }
+    function _pushToFs(key) {
+      if (window.DB) {
+        const v = JSON.parse(localStorage.getItem('dz_' + key) || '[]');
+        return window.DB.set(key, v);
+      }
+      return Promise.resolve();
+    }
 
     // ── TABS ─────────────────────────────────────────────
     let selectedRole = 'admin';
@@ -686,13 +704,19 @@
       }
 
       btn.classList.add('loading');
-      setTimeout(() => {
+      // Sincronizar usuarios desde Firestore antes de validar
+      _syncFromFs('users').then(async () => {
         const users = JSON.parse(localStorage.getItem('dz_users') || '[]');
         const found = users.find(u =>
-          u.usuario.toLowerCase() === user && u.password === pass && u.rol === selectedRole && u.activo
+          u.usuario.toLowerCase() === user && verificarPassword(u, pass) && u.rol === selectedRole && u.activo
         );
         btn.classList.remove('loading');
         if (found) {
+          // Si la contraseña venía de una versión anterior sin cifrar, se cifra ahora
+          if (migrarPasswords(users)) {
+            localStorage.setItem('dz_users', JSON.stringify(users));
+            await _pushToFs('users'); // se espera para que no se pierda al cambiar de página
+          }
           delete intentos[user];
           localStorage.setItem('dz_login_intentos', JSON.stringify(intentos));
           if (document.getElementById('rememberMe').checked) localStorage.setItem('dz_recordar', found.usuario);
@@ -711,7 +735,7 @@
             : `Usuario o contraseña incorrectos. Verifica el rol seleccionado. (Intento ${reg.fallos} de ${MAX_INTENTOS})`);
           document.getElementById('loginPass').value = '';
         }
-      }, 900);
+      });
     }
 
     function olvidePassword() {
@@ -726,7 +750,9 @@
     }
 
     // ── REGISTRO CLIENTE ──────────────────────────────────
-    function registrarCliente() {
+    async function registrarCliente() {
+      // Trae usuarios y clientes de la nube para no sobrescribir registros hechos en otra computadora
+      await Promise.all([_syncFromFs('users'), _syncFromFs('clientes')]);
       const nombre = (document.getElementById('regNombre').value + ' ' + document.getElementById('regApellido').value).trim();
       const correo = document.getElementById('regCorreo').value.trim().toLowerCase();
       const tel    = document.getElementById('regTelefono').value.trim();
@@ -738,13 +764,15 @@
       const users = JSON.parse(localStorage.getItem('dz_users') || '[]');
       if (users.find(u => u.usuario.toLowerCase() === correo)) { alert('Este correo ya está registrado'); return; }
       const newId = users.length ? Math.max(...users.map(u=>u.id))+1 : 1;
-      users.push({ id:newId, nombre, usuario:correo, password:pass, rol:'cliente', activo:true, foto:null });
+      users.push({ id:newId, nombre, usuario:correo, password:hashPassword(correo, pass), rol:'cliente', activo:true, foto:null });
       localStorage.setItem('dz_users', JSON.stringify(users));
       // Guardar cliente (enlazado a su usuario por userId)
       const clis = JSON.parse(localStorage.getItem('dz_clientes') || '[]');
       const cliId = clis.length ? Math.max(...clis.map(c=>c.id))+1 : 1;
       clis.push({ id:cliId, userId:newId, nombre, correo, telefono:tel, ciudad, tipo:'Regular', totalCompras:0, activo:true });
       localStorage.setItem('dz_clientes', JSON.stringify(clis));
+      // Sincronizar con Firestore y esperar a que se guarde antes de cambiar de página
+      await Promise.all([_pushToFs('users'), _pushToFs('clientes')]);
       // Iniciar sesión automáticamente
       sessionStorage.setItem('dz_session', JSON.stringify({ id:newId, nombre, rol:'cliente', usuario:correo }));
       window.location.href = 'index.html';

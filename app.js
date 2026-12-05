@@ -7,12 +7,18 @@
 
 // ─────────────────────────────────────────────────────────
 //  DB HELPERS
+//  Si firebase-db.js está cargado usa window.DB (Firestore)
+//  Si no, fallback a localStorage
 // ─────────────────────────────────────────────────────────
-const DB = {
+const DB = window.DB || {
   get:    k  => JSON.parse(localStorage.getItem('dz_' + k) || '[]'),
-  set:    (k,v) => localStorage.setItem('dz_' + k, JSON.stringify(v)),
+  set:    (k,v) => { localStorage.setItem('dz_' + k, JSON.stringify(v)); return Promise.resolve(); },
   nextId: k  => { const a = DB.get(k); return a.length ? Math.max(...a.map(i=>i.id))+1 : 1; }
 };
+
+// Montos en bolivianos con el formato boliviano (Bs 1.234,50)
+const fmtMonto = n => new Intl.NumberFormat('es-BO', { style:'currency', currency:'BOB' }).format(n || 0);
+const STOCK_MINIMO = 1000; // unidades: por debajo se avisa en el tablero
 
 // ─────────────────────────────────────────────────────────
 //  BITÁCORA
@@ -36,18 +42,33 @@ function logEvent(tipo, titulo, detalle, imgUrl) {
 // ─────────────────────────────────────────────────────────
 //  SEED DATA
 // ─────────────────────────────────────────────────────────
-function seedDB() {
-  if (localStorage.getItem('dz_seeded_v4')) return;
-  const sinDatos = k => !localStorage.getItem('dz_' + k);
+// Catálogo de demostración de la primera versión (productos lácteos genéricos)
+const DEMO_V3_PRODUCTOS = ['Leche Entera 1L','Yogurt Natural 500ml','Queso Fresco 400g','Mantequilla 250g','Crema de Leche 200ml','Leche Chocolatada 200ml'];
+const DEMO_V4_PRODUCTOS = ['Cono Tentación','Megacono','Bolo Delizia','Yogurt familiar frutilla','Yogurt bebible durazno','Ice Fruit Citrus Punch','Néctar Frush durazno 2L','Té helado Bongo durazno 2L'];
 
-  // Usuarios demo: se agregan sin borrar los que ya existen (clientes registrados desde el login)
+function seedDB() {
+  // Usuarios demo: se agregan sin borrar los que ya existen, y toda contraseña
+  // que siga en texto plano (versiones anteriores) se cifra con SHA-256
   const users = DB.get('users');
+  let cambio = migrarPasswords(users);
   [
     { id:1, nombre:'Alexander Mendoza', usuario:'alexander@delizia.bo', password:'admin123', rol:'admin',    activo:true,  foto:null },
     { id:2, nombre:'Alan Flores',       usuario:'alan@delizia.bo',      password:'emp123',   rol:'empleado', activo:true,  foto:null },
     { id:3, nombre:'Patricia Soliz',    usuario:'paty@delizia.bo',      password:'paty123',  rol:'empleado', activo:true,  foto:null },
-  ].forEach(b => { if (!users.find(u => u.usuario === b.usuario)) users.push(b); });
-  DB.set('users', users);
+  ].forEach(b => {
+    if (users.find(u => u.usuario === b.usuario)) return;
+    users.push({ ...b, id:users.some(u => u.id === b.id) ? Math.max(...users.map(u => u.id)) + 1 : b.id,
+                 password:hashPassword(b.usuario, b.password) });
+    cambio = true;
+  });
+  if (cambio) DB.set('users', users);
+
+  if (localStorage.getItem('dz_seeded_v5')) return;
+  // Con Firestore los datos pueden venir de otra computadora: solo se cargan
+  // los datos de ejemplo donde no hay nada o donde sigue la demo anterior
+  const sinDatos  = k => DB.get(k).length === 0;
+  const prods     = DB.get('productos');
+  const demoVieja = prods.length === 0 || prods.every(p => DEMO_V3_PRODUCTOS.includes(p.nombre) || DEMO_V4_PRODUCTOS.includes(p.nombre));
 
   if (sinDatos('empleados')) DB.set('empleados', [
     { id:1, userId:2, nombre:'Alan Flores',    correo:'alan@delizia.bo',     telefono:'+591 77 100 200', cargo:'Ejecutivo de Ventas',    departamento:'Ventas',     activo:true, desde:'2021', foto:null },
@@ -64,35 +85,36 @@ function seedDB() {
   ]);
 
   // Precio de venta a agencias, costo y vida útil son valores referenciales del equipo
-  DB.set('productos', [
-    { id:1, nombre:'Cono Tentación',           precio:3.50,  costo:1.80,  vidaUtil:180, stock:4200, categoria:'Helados', descripcion:'Helado de cono, línea impulsivos.',                 imgUrl:null },
+  if (demoVieja) DB.set('productos', [
+    { id:1, nombre:'Cono Ricoco 100 ml',       precio:3.50,  costo:1.80,  vidaUtil:180, stock:4200, categoria:'Helados', descripcion:'Helado de cono, línea impulsivos.',                 imgUrl:null },
+    { id:9, nombre:'Cono Tentación',           precio:4.00,  costo:2.10,  vidaUtil:180, stock:3100, categoria:'Helados', descripcion:'Helado de cono, línea impulsivos.',                 imgUrl:null },
     { id:2, nombre:'Megacono',                 precio:5.00,  costo:2.60,  vidaUtil:180, stock:2600, categoria:'Helados', descripcion:'Helado de cono grande, línea impulsivos.',          imgUrl:null },
     { id:3, nombre:'Bolo Delizia',             precio:1.00,  costo:0.45,  vidaUtil:180, stock:9000, categoria:'Helados', descripcion:'Bolo de fruta congelado.',                          imgUrl:null },
     { id:4, nombre:'Yogurt familiar frutilla', precio:18.00, costo:10.50, vidaUtil:30,  stock:640,  categoria:'Lácteos', descripcion:'Yogurt sabor frutilla, presentación familiar.',     imgUrl:null },
     { id:5, nombre:'Yogurt bebible durazno',   precio:6.00,  costo:3.40,  vidaUtil:25,  stock:1100, categoria:'Lácteos', descripcion:'Yogurt bebible sabor durazno.',                     imgUrl:null },
-    { id:6, nombre:'Ice Fruit Citrus Punch',   precio:3.00,  costo:1.50,  vidaUtil:30,  stock:3500, categoria:'Bebidas', descripcion:'Bebida refrigerada sabor citrus punch.',            imgUrl:null },
-    { id:7, nombre:'Néctar Frush durazno 2L',  precio:12.00, costo:7.00,  vidaUtil:90,  stock:800,  categoria:'Bebidas', descripcion:'Néctar de durazno, botella de 2 litros.',           imgUrl:null },
+    { id:6, nombre:'Ice Fruit Citrus Punch 150 ml', precio:3.00,  costo:1.50,  vidaUtil:30,  stock:3500, categoria:'Bebidas', descripcion:'Bebida refrigerada sabor citrus punch.',            imgUrl:null },
+    { id:7, nombre:'Néctar Frush manzana 140 ml', precio:1.50, costo:0.80, vidaUtil:90, stock:800,  categoria:'Bebidas', descripcion:'Néctar de manzana UHT en bolsa de 140 ml.',         imgUrl:null },
     { id:8, nombre:'Té helado Bongo durazno 2L', precio:10.00, costo:5.80, vidaUtil:90, stock:700,  categoria:'Bebidas', descripcion:'Té helado sabor durazno, botella de 2 litros.',     imgUrl:null },
   ]);
 
-  DB.set('categorias', [
+  if (demoVieja) DB.set('categorias', [
     { id:1, nombre:'Helados', descripcion:'Impulsivos, clásicos, bolos y conos', color:'var(--blue-400)' },
     { id:2, nombre:'Lácteos', descripcion:'Leches, yogurts, cremas y postres',   color:'var(--red-400)' },
     { id:3, nombre:'Bebidas', descripcion:'Ice Fruit, Néctar Frush, té helado',  color:'var(--cyan-300)' },
   ]);
 
-  DB.set('pedidos', [
-    { id:1, orden:'ORD-0001', clienteId:null, cliente:'Agencia Demo', fecha:'14/10/2026', productos:'Cono Tentación × 120, Bolo Delizia × 300', total:720.00, estado:'Entregado' },
-    { id:2, orden:'ORD-0002', clienteId:null, cliente:'Agencia Demo', fecha:'20/10/2026', productos:'Ice Fruit Citrus Punch × 200',             total:600.00, estado:'En proceso' },
+  if (sinDatos('pedidos') || DB.get('pedidos').every(p => p.cliente === 'Demo Cliente')) DB.set('pedidos', [
+    { id:1, orden:'ORD-0001', clienteId:null, cliente:'Agencia Demo', fecha:'14/10/2026', productos:'Cono Ricoco 100 ml × 120, Bolo Delizia × 300', total:720.00, estado:'Entregado' },
+    { id:2, orden:'ORD-0002', clienteId:null, cliente:'Agencia Demo', fecha:'20/10/2026', productos:'Ice Fruit Citrus Punch 150 ml × 200',      total:600.00, estado:'En proceso' },
   ]);
 
-  DB.set('planes', []);
+  if (sinDatos('planes')) DB.set('planes', []);
 
-  DB.set('bitacora', [
+  if (sinDatos('bitacora')) DB.set('bitacora', [
     { id:1, tipo:'sistema', titulo:'Sistema inicializado', detalle:'Base de datos Delizia creada con datos de ejemplo.', imgUrl:null, fecha:new Date().toLocaleDateString('es-BO'), hora:'08:00', usuario:'Sistema' },
   ]);
 
-  localStorage.setItem('dz_seeded_v4', '1');
+  localStorage.setItem('dz_seeded_v5', '1');
 }
 
 // ─────────────────────────────────────────────────────────
@@ -128,7 +150,27 @@ function navigate(sectionId) {
   document.querySelectorAll(`[data-section="${sectionId}"]`).forEach(n => n.classList.add('active'));
   document.getElementById('breadcrumb').innerHTML = `Delizia <span>/ ${SECTION_NAMES[sectionId] || sectionId}</span>`;
   document.getElementById('sidebar').classList.remove('mobile-open');
-  renderSection(sectionId);
+  renderSection(sectionId); // Renderizar inmediatamente con datos en caché
+
+  // Sincronizar desde Firestore y re-renderizar con datos frescos
+  if (window.dzSyncKey) {
+    const _syncMap = {
+      clientes:'clientes',   'emp-clientes':'clientes',
+      empleados:'empleados', proveedores:'proveedores',
+      productos:'productos', 'emp-productos':'productos', 'cli-catalogo':'productos',
+      categorias:'categorias',
+      pedidos:'pedidos',     'emp-pedidos':'pedidos', 'cli-mispedidos':'pedidos',
+      bitacora:'bitacora',
+    };
+    const keys = sectionId === 'reportes'
+      ? ['pedidos','clientes','productos','empleados','proveedores']
+      : sectionId === 'planificacion' ? ['planes','productos']
+      : (_syncMap[sectionId] ? [_syncMap[sectionId]] : null);
+    if (keys) {
+      Promise.all(keys.map(k => window.dzSyncKey(k)))
+        .then(() => renderSection(sectionId));
+    }
+  }
 }
 
 function renderSection(id) {
@@ -167,6 +209,9 @@ function renderDashboard() {
   animateValue('kpiProveedores', DB.get('proveedores').filter(p=>p.activo).length);
   animateValue('kpiPedidos',     DB.get('pedidos').filter(p=>p.estado!=='Entregado').length);
 
+  renderAtencion();
+  renderComparativo();
+
   const logs = DB.get('bitacora').slice(0,5);
   const el   = document.getElementById('activityList');
   if (el) el.innerHTML = logs.map(l => {
@@ -179,6 +224,49 @@ function renderDashboard() {
       </div>
     </div>`;
   }).join('') || '<p style="color:var(--text-muted);font-size:13px">Sin actividad reciente.</p>';
+}
+
+// Lo que el administrador tiene que revisar hoy, con datos del sistema
+function renderAtencion() {
+  const el = document.getElementById('atencionList'); if (!el) return;
+  const pend   = DB.get('pedidos').filter(p => p.estado === 'Pendiente');
+  const bajos  = DB.get('productos').filter(p => p.stock < STOCK_MINIMO);
+  const abiertas = DB.get('planes').filter(p => p.estado !== 'Cerrado');
+  const items = [
+    pend.length && { n:pend.length, c:'amarillo', t:`Pedido${pend.length>1?'s':''} pendiente${pend.length>1?'s':''}`, d:'Esperan que los atiendan', ir:'pedidos' },
+    bajos.length && { n:bajos.length, c:'amarillo', t:`Producto${bajos.length>1?'s':''} con stock bajo`, d:`Menos de ${STOCK_MINIMO.toLocaleString('es-BO')} u: ${bajos.map(p=>p.nombre).slice(0,2).join(', ')}${bajos.length>2?'…':''}`, ir:'productos' },
+    abiertas.length && { n:abiertas.length, c:'primario', t:`Orden${abiertas.length>1?'es':''} de producción sin cerrar`, d:'Registra las ventas reales del mes', ir:'planificacion' },
+  ].filter(Boolean);
+  el.innerHTML = items.length ? items.map(i => `
+    <button class="atencion-item" onclick="navigate('${i.ir}')">
+      <span class="atencion-num ${i.c}">${i.n}</span>
+      <span class="atencion-texto"><strong>${i.t}</strong><span>${i.d}</span></span>
+    </button>`).join('')
+    : `<div class="vacio"><svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20 6L9 17l-5-5"/></svg>
+       <p>Todo en orden: no hay pedidos pendientes, el stock está bien y todas las órdenes están cerradas.</p></div>`;
+}
+
+// Compara lo que se planificó producir con lo que realmente se vendió en cada mes cerrado
+function renderComparativo() {
+  const el = document.getElementById('comparativoPlan'); if (!el) return;
+  const cerradas = DB.get('planes').filter(p => p.estado === 'Cerrado').slice(-6);
+  if (!cerradas.length) {
+    el.innerHTML = `<div class="vacio"><svg width="32" height="32"><use href="#ico-chart"/></svg>
+      <p>Todavía no hay meses cerrados. Cuando registres las ventas reales de una orden de producción, aquí verás lo planificado frente a lo vendido.</p>
+      <button class="btn-primary" onclick="navigate('planificacion')">Ir a planificación</button></div>`;
+    return;
+  }
+  const max = Math.max(...cerradas.flatMap(p => [p.unidades, p.ventasReales]), 1);
+  el.innerHTML = `<div class="comp-leyenda"><span>Planificado</span><span class="real">Vendido</span></div>
+    <div class="comparativo">${cerradas.map(p => `
+      <div class="comp-fila">
+        <div class="comp-mes"><strong>${nombreMes(p.mes)}</strong>${p.producto}</div>
+        <div class="comp-barras">
+          <div class="comp-barra plan"><i style="width:${p.unidades / max * 100}%"></i>${p.unidades.toLocaleString('es-BO')} u</div>
+          <div class="comp-barra real"><i style="width:${p.ventasReales / max * 100}%"></i>${p.ventasReales.toLocaleString('es-BO')} u
+            ${p.merma ? `<span class="comp-merma">merma ${p.merma.toLocaleString('es-BO')} u</span>` : ''}</div>
+        </div>
+      </div>`).join('')}</div>`;
 }
 
 // ─────────────────────────────────────────────────────────
@@ -199,7 +287,7 @@ const BT_TAG_CLASS = {
   empleado:'bt-tag-emp', proveedor:'bt-tag-prov', planificacion:'bt-tag-cli',
 };
 const BT_C = {
-  producto:'var(--blue-400)',cliente:'var(--red-400)',pedido:'#4caf50',
+  producto:'var(--blue-400)',cliente:'var(--red-400)',pedido:'var(--exito)',
   empleado:'var(--cyan-300)',proveedor:'#9c27b0',sistema:'var(--blue-300)',
   planificacion:'var(--red-500)',
 };
@@ -244,10 +332,12 @@ function renderBitacora() {
 }
 
 function limpiarBitacora() {
-  if (!confirm('¿Limpiar toda la bitácora?')) return;
-  DB.set('bitacora', []);
-  renderBitacora();
-  showToast('Bitácora limpiada', 'info');
+  confirmarAccion({
+    titulo: 'Limpiar la bitácora',
+    mensaje: `Se borrarán los ${DB.get('bitacora').length} eventos registrados. Esta acción no se puede deshacer.`,
+    boton: 'Limpiar bitácora',
+    alConfirmar: () => { DB.set('bitacora', []); renderBitacora(); showToast('Bitácora limpiada', 'info'); },
+  });
 }
 
 // ─────────────────────────────────────────────────────────
@@ -266,13 +356,14 @@ function renderReportes() {
   const entr   = pedidos.filter(p=>p.estado==='Entregado').length;
   const total  = pedidos.length || 1;
   const ingresos = pedidos.reduce((s,p)=>s+p.total,0);
+  const maxStock = Math.max(...productos.map(p=>p.stock), 1);
 
   // Pie pedidos
   const pie = buildPie([
-    { label:'Pendiente',  val:pend, color:'#f05050' },
-    { label:'En proceso', val:proc, color:'#4a9fd4' },
-    { label:'Enviado',    val:env,  color:'#60bde4' },
-    { label:'Entregado',  val:entr, color:'#4caf50' },
+    { label:'Pendiente',  val:pend, color:'var(--neutro)' },
+    { label:'En proceso', val:proc, color:'var(--primario)' },
+    { label:'Enviado',    val:env,  color:'var(--acento)' },
+    { label:'Entregado',  val:entr, color:'var(--exito)' },
   ], total);
 
   // Productos por categoría
@@ -292,7 +383,7 @@ function renderReportes() {
       </div>
       <div class="kpi-card kpi-green">
         <div class="kpi-icon-wrap kpi-ic-green"><svg width="22" height="22"><use href="#ico-chart"/></svg></div>
-        <div class="kpi-data"><span class="kpi-value">Bs. ${ingresos.toFixed(0)}</span><span class="kpi-label">Ingresos totales</span></div>
+        <div class="kpi-data"><span class="kpi-value">${fmtMonto(ingresos)}</span><span class="kpi-label">Ingresos totales</span></div>
       </div>
       <div class="kpi-card kpi-red">
         <div class="kpi-icon-wrap kpi-ic-red"><svg width="22" height="22"><use href="#ico-user"/></svg></div>
@@ -310,16 +401,16 @@ function renderReportes() {
         <h3><svg width="18" height="18"><use href="#ico-order"/></svg> Estado de Pedidos</h3>
         <div class="pie-wrap">
           <div class="pie-chart" style="background: conic-gradient(
-            #f05050 0% ${pend/total*100}%,
-            #4a9fd4 ${pend/total*100}% ${(pend+proc)/total*100}%,
-            #60bde4 ${(pend+proc)/total*100}% ${(pend+proc+env)/total*100}%,
-            #4caf50 ${(pend+proc+env)/total*100}% 100%
+            var(--neutro) 0% ${pend/total*100}%,
+            var(--primario) ${pend/total*100}% ${(pend+proc)/total*100}%,
+            var(--acento) ${(pend+proc)/total*100}% ${(pend+proc+env)/total*100}%,
+            var(--exito) ${(pend+proc+env)/total*100}% 100%
           );"></div>
           <div class="pie-legend">
-            <div class="pie-legend-item"><div class="pie-dot" style="background:#f05050"></div>Pendiente<span>${pend}</span></div>
-            <div class="pie-legend-item"><div class="pie-dot" style="background:#4a9fd4"></div>En proceso<span>${proc}</span></div>
-            <div class="pie-legend-item"><div class="pie-dot" style="background:#60bde4"></div>Enviado<span>${env}</span></div>
-            <div class="pie-legend-item"><div class="pie-dot" style="background:#4caf50"></div>Entregado<span>${entr}</span></div>
+            <div class="pie-legend-item"><div class="pie-dot" style="background:var(--neutro)"></div>Pendiente<span>${pend}</span></div>
+            <div class="pie-legend-item"><div class="pie-dot" style="background:var(--primario)"></div>En proceso<span>${proc}</span></div>
+            <div class="pie-legend-item"><div class="pie-dot" style="background:var(--acento)"></div>Enviado<span>${env}</span></div>
+            <div class="pie-legend-item"><div class="pie-dot" style="background:var(--exito)"></div>Entregado<span>${entr}</span></div>
           </div>
         </div>
       </div>
@@ -328,7 +419,7 @@ function renderReportes() {
       <div class="report-card">
         <h3><svg width="18" height="18"><use href="#ico-category"/></svg> Productos por Categoría</h3>
         ${cats.map((c,i)=>{
-          const colors=['var(--blue-500)','var(--red-400)','var(--cyan-300)','#4caf50'];
+          const colors=['var(--serie-1)','var(--serie-2)','var(--serie-1)','var(--serie-2)'];
           return `<div class="stat-row">
             <span class="stat-label">${c}</span>
             <div class="stat-bar-outer"><div class="stat-bar-inner" style="width:${catProds[i]/maxCat*100}%;background:${colors[i]}"></div></div>
@@ -391,7 +482,7 @@ function renderReportes() {
           <div class="flow-arrow">&#8594;</div>
           <div class="flow-node">
             <div class="flow-node-box fn-green">Venta</div>
-            <p>Bs. ${ingresos.toFixed(0)}</p>
+            <p>${fmtMonto(ingresos)}</p>
           </div>
         </div>
       </div>
@@ -403,7 +494,7 @@ function renderReportes() {
           {label:'Administradores', val: DB.get('users').filter(u=>u.rol==='admin').length,    color:'var(--blue-500)'},
           {label:'Empleados activos',val: empleados.filter(e=>e.activo).length,                 color:'var(--cyan-300)'},
           {label:'Clientes activos', val: clientes.filter(c=>c.activo).length,                  color:'var(--red-400)'},
-          {label:'Proveedores',      val: proveedores.filter(p=>p.activo).length,                color:'#4caf50'},
+          {label:'Proveedores',      val: proveedores.filter(p=>p.activo).length,                color:'var(--exito)'},
         ].map(r=>`
           <div class="stat-row">
             <span class="stat-label">${r.label}</span>
@@ -419,9 +510,9 @@ function renderReportes() {
           <div class="stat-row">
             <span class="stat-label">${p.nombre}</span>
             <div class="stat-bar-outer">
-              <div class="stat-bar-inner" style="width:${Math.min(p.stock/5,100)}%;background:${p.stock<50?'var(--red-400)':'var(--blue-400)'}"></div>
+              <div class="stat-bar-inner" style="width:${Math.min(p.stock/maxStock*100,100)}%;background:${p.stock<STOCK_MINIMO?'var(--amarillo)':'var(--serie-1)'}"></div>
             </div>
-            <span class="stat-val" style="color:${p.stock<50?'var(--red-500)':'var(--text-primary)'}">${p.stock}</span>
+            <span class="stat-val" style="color:${p.stock<STOCK_MINIMO?'var(--amarillo)':'var(--texto)'}">${p.stock.toLocaleString('es-BO')}</span>
           </div>`).join('')}
       </div>
     </div>`;
@@ -538,7 +629,7 @@ function renderClientes() {
       <td><div class="avatar-cell"><div class="av av-blue">${initials(c.nombre)}</div>${c.nombre}</div></td>
       <td>${c.correo}</td><td>${c.telefono||'—'}</td><td>${c.ciudad||'—'}</td>
       <td><span class="role-badge ${c.tipo==='Premium'?'role-premium':c.tipo==='Mayorista'?'role-mayor':'role-regular'}">${c.tipo}</span></td>
-      <td>Bs. ${(c.totalCompras||0).toLocaleString()}</td>
+      <td>${fmtMonto(c.totalCompras)}</td>
       <td><span class="status-dot ${c.activo?'active':'inactive'}"></span>${c.activo?'Activo':'Inactivo'}</td>
       <td><div class="action-btns">
         <button class="act-del" onclick="confirmarEliminar('clientes',${c.id})"><svg width="14" height="14"><use href="#ico-trash"/></svg></button>
@@ -616,10 +707,10 @@ function renderProductos(gridId, isAdmin) {
         <h4>${p.nombre}</h4>
         <p>${p.descripcion}</p>
         <div class="prod-bottom">
-          <span class="prod-price">Bs. ${p.precio.toFixed(2)}</span>
+          <span class="prod-price">${fmtMonto(p.precio)}</span>
           ${isCli
             ? `<button class="btn-primary" style="padding:6px 14px;font-size:12px" onclick="pedirProducto(${p.id})">Pedir</button>`
-            : `<span class="prod-stock ${p.stock<50?'stock-low':'stock-ok'}">Stock: ${p.stock}</span>`}
+            : `<span class="prod-stock ${p.stock<STOCK_MINIMO?'stock-low':'stock-ok'}">Stock: ${p.stock.toLocaleString('es-BO')}</span>`}
         </div>
         ${isAdmin ? `<div class="action-btns" style="margin-top:10px;justify-content:flex-end">
           <button class="act-edit" onclick="abrirEditFotoProd(${p.id})"><svg width="14" height="14"><use href="#ico-image"/></svg></button>
@@ -682,7 +773,7 @@ function renderPedidos(tbodyId, isAdmin) {
       <td><div class="avatar-cell"><div class="av av-blue">${initials(p.cliente)}</div>${p.cliente}</div></td>
       <td>${p.fecha}</td>
       <td>${p.productos}</td>
-      <td><strong>Bs. ${p.total.toFixed(2)}</strong></td>
+      <td><strong>${fmtMonto(p.total)}</strong></td>
       <td><span class="order-status ${ESTADO_CLASS[p.estado]||''}">${p.estado}</span></td>
       <td><div class="action-btns">
         ${!isAdmin ? `<select onchange="cambiarEstadoPedido(${p.id},this.value)" style="padding:4px 8px;border-radius:8px;border:1px solid var(--border);font-size:12px;background:white">
@@ -790,7 +881,7 @@ function renderCliPedidos() {
     <tr>
       <td><span class="id-badge">${p.orden}</span></td>
       <td>${p.fecha}</td><td>${p.productos}</td>
-      <td><strong>Bs. ${p.total.toFixed(2)}</strong></td>
+      <td><strong>${fmtMonto(p.total)}</strong></td>
       <td><span class="order-status ${ESTADO_CLASS[p.estado]}">${p.estado}</span></td>
     </tr>`).join('')
     : '<tr><td colspan="5" style="text-align:center;padding:24px;color:var(--text-muted)">Sin pedidos. Haz tu primer pedido!</td></tr>';
@@ -940,7 +1031,7 @@ function guardarAdmin() {
   const pass    = document.getElementById('adminPass').value;
   if (!nombre || !usuario || !pass) { showToast('Completa todos los campos', 'error'); return; }
   const users = DB.get('users');
-  users.push({ id:DB.nextId('users'), nombre, usuario, password:pass, rol:'admin', activo:true, foto:null });
+  users.push({ id:DB.nextId('users'), nombre, usuario, password:hashPassword(usuario, pass), rol:'admin', activo:true, foto:null });
   DB.set('users', users);
   logEvent('empleado', `Nuevo administrador creado`, nombre);
   closeModal(); renderAdmins(); showToast('Administrador creado', 'success');
@@ -960,7 +1051,7 @@ function guardarEmpleado() {
   DB.set('empleados', emps);
   if (pass) {
     const users = DB.get('users');
-    users.push({ id:DB.nextId('users'), nombre, usuario:correo, password:pass, rol:'empleado', activo:true, foto:null });
+    users.push({ id:DB.nextId('users'), nombre, usuario:correo, password:hashPassword(correo, pass), rol:'empleado', activo:true, foto:null });
     DB.set('users', users);
   }
   logEvent('empleado', `Nuevo empleado registrado`, `${nombre} — ${depto}`);
@@ -979,7 +1070,7 @@ function guardarCliente() {
   if (pass) {
     const users = DB.get('users');
     userId = DB.nextId('users');
-    users.push({ id:userId, nombre, usuario:correo, password:pass, rol:'cliente', activo:true, foto:null });
+    users.push({ id:userId, nombre, usuario:correo, password:hashPassword(correo, pass), rol:'cliente', activo:true, foto:null });
     DB.set('users', users);
   }
   const clis = DB.get('clientes');
@@ -1070,7 +1161,7 @@ function guardarPedido() {
   pedidos.push({ id:newId, orden:`ORD-${String(newId).padStart(4,'0')}`, clienteId, cliente,
     fecha:new Date().toLocaleDateString('es-BO'), productos:prods, total, estado });
   DB.set('pedidos', pedidos);
-  logEvent('pedido', 'Nuevo pedido creado', `${cliente} — Bs. ${total.toFixed(2)}`);
+  logEvent('pedido', 'Nuevo pedido creado', `${cliente} — ${fmtMonto(total)}`);
   closeModal(); renderPedidos('tbl-pedidos', true); showToast('Pedido creado', 'success');
 }
 
@@ -1121,8 +1212,9 @@ function cambiarPassword() {
   if (!actual||!nueva||!confirm) { showToast('Completa todos los campos', 'error'); return; }
   if (nueva !== confirm) { showToast('Las contraseñas no coinciden', 'error'); return; }
   const users = DB.get('users'); const idx = users.findIndex(u=>u.id===session?.id);
-  if (idx<0 || users[idx].password!==actual) { showToast('Contraseña actual incorrecta', 'error'); return; }
-  users[idx].password = nueva; DB.set('users', users);
+  if (idx<0 || !verificarPassword(users[idx], actual)) { showToast('Contraseña actual incorrecta', 'error'); return; }
+  if (nueva.length < 6) { showToast('La nueva contraseña debe tener al menos 6 caracteres', 'error'); return; }
+  users[idx].password = hashPassword(users[idx].usuario, nueva); DB.set('users', users);
   showToast('Contraseña actualizada', 'success');
   ['passActual','passNueva','passConfirm'].forEach(id=>{ const e=document.getElementById(id); if(e) e.value=''; });
 }
@@ -1140,18 +1232,35 @@ function confirmarEliminar(key, id) {
       return;
     }
   }
-  const msg = document.getElementById('confirmMsg');
-  if (msg) msg.textContent = `¿Seguro que deseas eliminar este registro? Esta acción no se puede deshacer.`;
-  document.getElementById('confirmBtn').onclick = () => {
-    DB.set(key, DB.get(key).filter(i=>i.id!==id));
-    closeModal();
-    const fn = { users:renderAdmins, clientes:renderClientes, proveedores:renderProveedores,
-      productos:()=>renderProductos('grid-productos',true), categorias:renderCategorias,
-      pedidos:()=>renderPedidos('tbl-pedidos',true), empleados:renderEmpleados }[key];
-    if (fn) fn();
-    logEvent('sistema', `Registro eliminado`, `Tabla: ${key}, ID: ${id}`);
-    showToast('Eliminado correctamente', 'info');
-  };
+  const item = DB.get(key).find(i => i.id === id) || {};
+  const nombre = item.nombre || item.empresa || item.orden || `registro ${id}`;
+  const tipo = { users:'el administrador', clientes:'el cliente', proveedores:'el proveedor', productos:'el producto',
+    categorias:'la categoría', pedidos:'el pedido', empleados:'al empleado' }[key] || 'el registro';
+  confirmarAccion({
+    titulo: 'Confirmar eliminación',
+    mensaje: `Eliminar ${tipo} «${nombre}». Esta acción no se puede deshacer.`,
+    boton: 'Eliminar',
+    alConfirmar: () => {
+      DB.set(key, DB.get(key).filter(i=>i.id!==id));
+      const fn = { users:renderAdmins, clientes:renderClientes, proveedores:renderProveedores,
+        productos:()=>renderProductos('grid-productos',true), categorias:renderCategorias,
+        pedidos:()=>renderPedidos('tbl-pedidos',true), empleados:renderEmpleados }[key];
+      if (fn) fn();
+      logEvent('sistema', `Registro eliminado`, `${nombre} (${key})`);
+      showToast(`Se eliminó «${nombre}»`, 'info');
+    },
+  });
+}
+
+// Ventana de confirmación para acciones importantes o que no se pueden deshacer
+function confirmarAccion({ titulo, mensaje, boton, peligro = true, alConfirmar }) {
+  document.getElementById('confirmTitle').textContent = titulo;
+  document.getElementById('confirmMsg').textContent = mensaje;
+  const btn = document.getElementById('confirmBtn');
+  btn.textContent = boton;
+  btn.className = peligro ? 'btn-danger' : 'btn-primary';
+  btn.disabled = false;
+  btn.onclick = () => { btn.disabled = true; closeModal(); alConfirmar(); };
   openModal('modalConfirm');
 }
 
@@ -1174,7 +1283,7 @@ function openModal(id) {
   }
   if (id==='modalNuevoPedidoCli') {
     const sel = document.getElementById('cliPedidoProd');
-    if (sel) sel.innerHTML = DB.get('productos').map(p=>`<option value="${p.id}">${p.nombre} — Bs.${p.precio}</option>`).join('');
+    if (sel) sel.innerHTML = DB.get('productos').map(p=>`<option value="${p.id}">${p.nombre} — ${fmtMonto(p.precio)}</option>`).join('');
   }
 }
 
@@ -1250,19 +1359,20 @@ document.getElementById('menuToggle')?.addEventListener('click',()=>{
 // ─────────────────────────────────────────────────────────
 //  TOAST
 // ─────────────────────────────────────────────────────────
+// Notificación flotante: confirma una acción, se va sola y usa ícono además del color
+const ICONOS_AVISO = {
+  success:'<path d="M20 6L9 17l-5-5"/>',
+  error:'<circle cx="12" cy="12" r="10"/><path d="M12 8v5M12 16h.01"/>',
+  info:'<circle cx="12" cy="12" r="10"/><path d="M12 11v5M12 8h.01"/>',
+};
 function showToast(msg, type='success') {
-  const colors = { success:'linear-gradient(135deg,#d4f7d4,#b2ebb2)', error:'linear-gradient(135deg,var(--red-50),var(--red-100))', info:'linear-gradient(135deg,var(--blue-50),var(--blue-100))' };
-  const icons  = { success:'✓', error:'✗', info:'i' };
-  if (!document.getElementById('toast-kf')) {
-    const s=document.createElement('style'); s.id='toast-kf';
-    s.textContent='@keyframes toastIn{from{opacity:0;transform:translateY(20px)}to{opacity:1;transform:translateY(0)}} @keyframes toastOut{to{opacity:0;transform:translateY(20px)}}';
-    document.head.appendChild(s);
-  }
-  const t=document.createElement('div');
-  t.style.cssText=`position:fixed;bottom:26px;right:26px;z-index:9999;background:${colors[type]};border:1px solid rgba(122,185,232,0.3);border-radius:14px;padding:13px 18px;font-family:'Montserrat',sans-serif;font-size:13.5px;font-weight:600;color:var(--text-primary);display:flex;align-items:center;gap:10px;box-shadow:0 8px 28px rgba(27,116,184,0.18);animation:toastIn 0.4s cubic-bezier(0.34,1.56,0.64,1) both;max-width:320px;`;
-  t.innerHTML=`<span style="font-weight:800">${icons[type]}</span>${msg}`;
+  document.querySelectorAll('.aviso-flotante').forEach(a => a.remove());
+  const t = document.createElement('div');
+  t.className = `aviso-flotante ${ { success:'exito', error:'error', info:'info' }[type] || 'info'}`;
+  t.setAttribute('role', type === 'error' ? 'alert' : 'status');
+  t.innerHTML = `<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">${ICONOS_AVISO[type] || ICONOS_AVISO.info}</svg><span>${msg}</span>`;
   document.body.appendChild(t);
-  setTimeout(()=>{ t.style.animation='toastOut 0.3s ease forwards'; setTimeout(()=>t.remove(),300); },3200);
+  setTimeout(() => { t.classList.add('saliendo'); setTimeout(() => t.remove(), 300); }, 3200);
 }
 
 // ─────────────────────────────────────────────────────────
@@ -1290,12 +1400,18 @@ function initials(str) {
 // ─────────────────────────────────────────────────────────
 //  INIT
 // ─────────────────────────────────────────────────────────
-document.addEventListener('DOMContentLoaded', ()=>{
-  seedDB();
-
+document.addEventListener('DOMContentLoaded', async ()=>{
+  // Sin sesión no se carga ni se escribe nada: se vuelve al login
   const raw = sessionStorage.getItem('dz_session');
   if (!raw) { window.location.href = 'login.html'; return; }
   session = JSON.parse(raw);
+
+  // Esperar a que Firebase cargue todos los datos antes de iniciar
+  if (window.dzReady) {
+    try { await window.dzReady; } catch(e) { console.warn('[Delizia] Firebase no disponible, usando datos locales'); }
+  }
+
+  seedDB();
 
   // Actualizar usuario en sidebar
   const rol = session.rol;
@@ -1333,3 +1449,4 @@ document.addEventListener('DOMContentLoaded', ()=>{
 
   setTimeout(()=>showToast(`Bienvenido, ${session.nombre.split(' ')[0]}`, 'info'), 600);
 });
+
