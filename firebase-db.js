@@ -61,7 +61,7 @@
           }
         }
       })
-      .catch(() => {}); // Si no hay internet, usa localStorage
+      .catch(e => console.warn('[Firebase] No se pudo leer ' + k + ' (¿reglas de Firestore o sin internet?). Se usan datos locales.', e && e.code));
   };
 
   /* ── Carga inicial: todas las colecciones ─────────────── */

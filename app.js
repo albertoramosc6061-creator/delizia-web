@@ -16,6 +16,15 @@ const DB = window.DB || {
   nextId: k  => { const a = DB.get(k); return a.length ? Math.max(...a.map(i=>i.id))+1 : 1; }
 };
 
+
+// ─────────────────────────────────────────────────────────
+//  USUARIOS: helpers
+// ─────────────────────────────────────────────────────────
+const _normMail = s => (s || '').trim().toLowerCase();
+function _correoEnUso(correo) {
+  return DB.get('users').some(u => _normMail(u.usuario) === _normMail(correo));
+}
+
 // ─────────────────────────────────────────────────────────
 //  BITÁCORA
 // ─────────────────────────────────────────────────────────
@@ -949,9 +958,10 @@ function previewProductImg(evt) {
 // ─────────────────────────────────────────────────────────
 function guardarAdmin() {
   const nombre  = document.getElementById('adminNombre').value.trim();
-  const usuario = document.getElementById('adminCorreo').value.trim();
-  const pass    = document.getElementById('adminPass').value;
+  const usuario = _normMail(document.getElementById('adminCorreo').value);
+  const pass    = document.getElementById('adminPass').value.trim();
   if (!nombre || !usuario || !pass) { showToast('Completa todos los campos', 'error'); return; }
+  if (_correoEnUso(usuario)) { showToast('Ese correo ya tiene una cuenta', 'error'); return; }
   const users = DB.get('users');
   users.push({ id:DB.nextId('users'), nombre, usuario, password:pass, rol:'admin', activo:true, foto:null });
   DB.set('users', users);
@@ -961,38 +971,40 @@ function guardarAdmin() {
 
 function guardarEmpleado() {
   const nombre = (document.getElementById('empNombre').value + ' ' + document.getElementById('empApellido').value).trim();
-  const correo = document.getElementById('empCorreo').value.trim();
+  const correo = _normMail(document.getElementById('empCorreo').value);
   const tel    = document.getElementById('empTelefono').value.trim();
   const cargo  = document.getElementById('empCargo').value.trim();
   const depto  = document.getElementById('empDepto').value;
-  const pass   = document.getElementById('empPass').value;
+  const pass   = document.getElementById('empPass').value.trim();
   const desde  = document.getElementById('empDesde').value || new Date().getFullYear().toString();
-  if (!nombre || !correo) { showToast('Completa nombre y correo', 'error'); return; }
+  if (!nombre || !correo || !pass) { showToast('Completa nombre, correo y contraseña (sin contraseña no podrá ingresar)', 'error'); return; }
+  if (_correoEnUso(correo)) { showToast('Ese correo ya tiene una cuenta', 'error'); return; }
   const emps = DB.get('empleados');
   emps.push({ id:DB.nextId('empleados'), nombre, correo, telefono:tel, cargo, departamento:depto, activo:true, desde, foto:null });
+  const users = DB.get('users');
+  const newUserId = DB.nextId('users');
+  users.push({ id:newUserId, nombre, usuario:correo, password:pass, rol:'empleado', activo:true, foto:null });
+  DB.set('users', users);
+  emps[emps.length-1].userId = newUserId;
   DB.set('empleados', emps);
-  if (pass) {
-    const users = DB.get('users');
-    users.push({ id:DB.nextId('users'), nombre, usuario:correo, password:pass, rol:'empleado', activo:true, foto:null });
-    DB.set('users', users);
-  }
   logEvent('empleado', `Nuevo empleado registrado`, `${nombre} — ${depto}`);
   closeModal(); renderEmpleados(); showToast('Empleado registrado', 'success');
 }
 
 function guardarCliente() {
   const nombre = (document.getElementById('cliNombre').value + ' ' + document.getElementById('cliApellido').value).trim();
-  const correo = document.getElementById('cliCorreo').value.trim();
+  const correo = _normMail(document.getElementById('cliCorreo').value);
   const tel    = document.getElementById('cliTelefono').value.trim();
   const ciudad = document.getElementById('cliCiudad').value.trim();
   const tipo   = document.getElementById('cliTipo').value;
-  const pass   = document.getElementById('cliPass').value;
-  if (!nombre || !correo) { showToast('Completa nombre y correo', 'error'); return; }
+  const pass   = document.getElementById('cliPass').value.trim();
+  if (!nombre || !correo || !pass) { showToast('Completa nombre, correo y contraseña (sin contraseña no podrá ingresar)', 'error'); return; }
+  if (_correoEnUso(correo)) { showToast('Ese correo ya tiene una cuenta', 'error'); return; }
   const clis = DB.get('clientes');
   const newId = DB.nextId('clientes');
   clis.push({ id:newId, nombre, correo, telefono:tel, ciudad, tipo, totalCompras:0, activo:true });
   DB.set('clientes', clis);
-  if (pass) {
+  {
     const users = DB.get('users');
     users.push({ id:DB.nextId('users'), nombre, usuario:correo, password:pass, rol:'cliente', activo:true, foto:null });
     DB.set('users', users);

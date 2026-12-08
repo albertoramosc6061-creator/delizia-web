@@ -12,7 +12,11 @@ Abre `login.html` en tu navegador. No requiere servidor.
 |-----|---------|-----------|
 | Administrador | alexander@delizia.bo | admin123 |
 | Empleado | alan@delizia.bo | emp123 |
+| Empleado | paty@delizia.bo | paty123 |
 | Cliente | Crea tu cuenta desde el login | — |
+
+> El correo no distingue mayúsculas. Si una cuenta demo no existe en Firestore, el login la crea sola.
+> Si cambiaste la contraseña de una cuenta demo desde la app, vale la nueva.
 
 ## 📋 Funcionalidades
 
@@ -24,7 +28,7 @@ Abre `login.html` en tu navegador. No requiere servidor.
 
 - HTML5 + CSS3 (Vanilla)
 - JavaScript (ES6+)
-- `localStorage` como base de datos local
+- `localStorage` + Firebase Firestore (sincronización)
 
 ## 📁 Archivos
 
